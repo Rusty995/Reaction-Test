@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>Reaction Time Experiment</title>
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      background: #f4f4f4;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      height: 100vh;
+    }
+
+    .card {
+      background: white;
+      padding: 30px;
+      border-radius: 12px;
+      width: 420px;
+      text-align: center;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.1);
+    }
+
+    #box {
+      margin-top: 20px;
+      height: 180px;
+      border-radius: 10px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: white;
+      font-size: 22px;
+      cursor: pointer;
+      background-color: gray;
+      user-select: none;
+    }
+
+    button {
+      padding: 10px 20px;
+      font-size: 16px;
+      border: none;
+      border-radius: 6px;
+      cursor: pointer;
+      background: #007bff;
+      color: white;
+    }
+
+    button:hover {
+      background: #0056b3;
+    }
+
+    .progress {
+      margin-top: 10px;
+      font-size: 14px;
+      color: gray;
+    }
+  </style>
+</head>
+<body>
+
+<div class="card">
+  <h2>Reaction Time Study</h2>
+
+  <div id="instructions">
+    <p><b>Instructions:</b></p>
+    <ul style="text-align:left;">
+      <li>Wait for the box to turn <b style="color:green;">green</b>.</li>
+      <li>Click as quickly as possible once it turns green.</li>
+      <li>If you click too early, the trial will pause for 3 seconds.</li>
+      <li>You will begin with a short practice round.</li>
+      <li>Then there will be 2 rounds of 10 trials.</li>
+    </ul>
+    <p>Click start when you are ready.</p>
+  </div>
+
+  <button id="startBtn" onclick="startPractice()">Start</button>
+
+  <div id="box" style="display:none;">Waiting...</div>
+
+  <div class="progress" id="progress"></div>
+</div>
+
+<script>
+let phase = "intro";
+let lastActivePhase = null;
+
+let trial = 0;
+let trialsPerRound = 10;
+let practiceTrials = 5;
+
+let stimulusOn = false;
+let startTime = 0;
+
+let currentRTs = [];
+let round1Avg = null;
+let round2Avg = null;
+let group = null;
+
+let stimulusTimeout = null;
+
+const box = document.getElementById("box");
+const instructions = document.getElementById("instructions");
+const progress = document.getElementById("progress");
+
+const BASE_MIN_DELAY = 1000;
+const BASE_MAX_DELAY = 3000;
+
+function randomDelay() {
+  return Math.floor(Math.random() * (BASE_MAX_DELAY - BASE_MIN_DELAY)) + BASE_MIN_DELAY;
+}
+
+function average(arr) {
+  return Math.round(arr.reduce((a,b)=>a+b,0)/arr.length);
+}
+
+// ===== PRACTICE =====
+function startPractice() {
+  phase = "practice";
+  trial = 0;
+  currentRTs = [];
+
+  document.getElementById("startBtn").style.display = "none";
+  box.style.display = "flex";
+
+  instructions.innerHTML = "Practice Round: Get used to clicking when the box turns green.";
+
+  nextStimulus();
+}
+
+// ===== ROUND 1 =====
+function startExperiment() {
+  phase = "round1";
+  trial = 0;
+  currentRTs = [];
+
+  instructions.innerHTML = "Round 1: Click as fast as possible when the box turns green.";
+
+  nextStimulus();
+}
+
+function nextStimulus() {
+  lastActivePhase = phase;
+
+  stimulusOn = false;
+
+  box.style.backgroundColor = "gray";
+  box.innerText = "Wait...";
+
+  let total = (phase === "practice") ? practiceTrials : trialsPerRound;
+  progress.innerText = `Trial ${trial + 1} / ${total}`;
+
+  let delay = randomDelay();
+
+  stimulusTimeout = setTimeout(() => {
+    stimulusOn = true;
+    startTime = Date.now();
+
+    box.style.backgroundColor = "green";
+    box.innerText = "CLICK NOW";
+  }, delay);
+}
+
+box.addEventListener("click", () => {
+
+  if (phase === "practiceDone") {
+    startExperiment();
+    return;
+  }
+
+  if (phase === "feedback") {
+    startRound2();
+    return;
+  }
+
+  if (phase === "done") return;
+
+  // ===== TOO EARLY =====
+  if (!stimulusOn) {
+
+    if (stimulusTimeout) {
+      clearTimeout(stimulusTimeout);
+      stimulusTimeout = null;
+    }
+
+    phase = "penalty";
+
+    box.style.backgroundColor = "red";
+    box.innerText = "TOO EARLY";
+
+    setTimeout(() => {
+      if (phase !== "done") {
+        phase = lastActivePhase; // ✅ FIXED
+        nextStimulus();
+      }
+    }, 3000);
+
+    return;
+  }
+
+  // ===== VALID CLICK =====
+  let rt = Date.now() - startTime;
+  currentRTs.push(rt);
+  trial++;
+
+  let total = (phase === "practice") ? practiceTrials : trialsPerRound;
+  progress.innerText = `Trial ${trial} / ${total}`;
+
+  if (trial >= total) {
+
+    // PRACTICE DONE → UI SCREEN
+    if (phase === "practice") {
+      phase = "practiceDone";
+
+      instructions.innerHTML = `
+        <h2>Practice Complete</h2>
+        <p>You have finished the practice round.</p>
+        <p>The next round will be the real test.</p>
+        <p><b>Try to react as quickly and accurately as possible.</b></p>
+        <p style="margin-top:15px;">Click below to begin Round 1</p>
+      `;
+
+      box.style.backgroundColor = "#007bff";
+      box.innerText = "BEGIN ROUND 1";
+
+      progress.innerText = "";
+    }
+
+    // ROUND 1 DONE
+    else if (phase === "round1") {
+      round1Avg = average(currentRTs);
+
+      const groups = ["positive", "negative", "neutral"];
+      group = groups[Math.floor(Math.random() * groups.length)];
+
+      showFeedback();
+    }
+
+    // ROUND 2 DONE
+    else if (phase === "round2") {
+      round2Avg = average(currentRTs);
+      showResults();
+      phase = "done";
+    }
+
+  } else {
+    nextStimulus();
+  }
+});
+
+// ===== FEEDBACK =====
+function showFeedback() {
+  phase = "feedback";
+
+  let grade, color, message;
+  let performanceScore;
+
+  if (group === "positive") performanceScore = 0.7 + Math.random() * 0.3;
+  else if (group === "negative") performanceScore = Math.random() * 0.4;
+  else performanceScore = 0.3 + Math.random() * 0.4;
+
+  if (performanceScore >= 0.85) { grade="A"; color="green"; message="Excellent performance."; }
+  else if (performanceScore >= 0.7) { grade="B"; color="green"; message="Above average."; }
+  else if (performanceScore >= 0.55) { grade="C"; color="orange"; message="Average."; }
+  else if (performanceScore >= 0.4) { grade="D"; color="red"; message="Below average."; }
+  else { grade="F"; color="red"; message="Poor performance."; }
+
+  instructions.innerHTML = `
+    <h2>Round 1 Results</h2>
+    <p><b>Your average:</b> ${round1Avg} ms</p>
+    <div style="font-size:100px;color:${color};">${grade}</div>
+    <p>${message}</p>
+    <p><b>Click to continue to Round 2</b></p>
+  `;
+
+  box.innerText = "CONTINUE";
+  box.style.backgroundColor = "#007bff";
+  progress.innerText = "";
+}
+
+// ===== ROUND 2 =====
+function startRound2() {
+  phase = "round2";
+  trial = 0;
+  currentRTs = [];
+
+  instructions.innerHTML = "Round 2: Same task. Click as fast as possible when green.";
+  nextStimulus();
+}
+
+// ===== RESULTS =====
+function showResults() {
+
+  // SEND DATA
+  sendDataToGoogleSheets();
+
+  instructions.innerHTML = `
+    <h3>Final Results</h3>
+    <p>Round 1 Avg: <b>${round1Avg} ms</b></p>
+    <p>Round 2 Avg: <b>${round2Avg} ms</b></p>
+    <p><b>Change:</b> ${round2Avg - round1Avg} ms</p>
+  `;
+
+  box.innerText = "Restart";
+  box.style.backgroundColor = "black";
+
+  box.onclick = () => location.reload();
+}
+
+function sendDataToGoogleSheets() {
+  const url = "https://script.google.com/macros/s/AKfycbzP1Jot0ljZTvVx_aJm4s5ILbrCdC8ln0nbTE9FIp5B_hrcybZGmNyqD2-AxgwJZGk/exec";
+
+  fetch(url, {
+    method: "POST",
+    mode: "no-cors",
+    headers: {
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify({
+      round1: round1Avg,
+      round2: round2Avg,
+      change: round2Avg - round1Avg,
+      group: group
+    })
+  });
+}
+</script>
+
+</body>
+</html>
